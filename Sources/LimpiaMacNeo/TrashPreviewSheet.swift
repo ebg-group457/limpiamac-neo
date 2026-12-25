@@ -270,10 +270,12 @@ struct TrashPreviewSheet: View {
                     self.state.adminNotice = TrashService.adminCancelledMessage
                     self.state.elevationHadProblem = true
                 } else if !retry.failures.isEmpty {
-                    self.state.adminNotice = "Algunos elementos no se pudieron mover. Puedes intentarlo otra vez o mostrarlos en Finder."
+                    let moved = retry.trashed.count
+                    let details = retry.failures.map { $0.url.lastPathComponent + ": " + $0.reason }.joined(separator: " ")
+                    self.state.adminNotice = "Con permisos de administrador se movieron \(moved) de \(urls.count). " + details
                     self.state.elevationHadProblem = true
                 } else {
-                    self.state.adminNotice = ""
+                    self.state.adminNotice = "Con permisos de administrador se movieron \(retry.trashed.count) \(retry.trashed.count == 1 ? "elemento" : "elementos") a la Papelera."
                     self.state.elevationHadProblem = false
                 }
                 // Refresca la lista del módulo con todo lo que ya llegó a la Papelera.

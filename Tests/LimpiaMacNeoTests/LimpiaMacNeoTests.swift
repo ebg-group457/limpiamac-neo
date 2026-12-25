@@ -133,7 +133,7 @@ final class LimpiaMacNeoTests: XCTestCase {
         XCTAssertEqual(TrashService.appleScriptEscape("linea1\nlinea2"), "linea1\\nlinea2")
         let script = TrashService.adminAppleScript(shellScript: "echo 'a'\necho \"b\"")
         XCTAssertTrue(script.hasPrefix("do shell script \""))
-        XCTAssertTrue(script.hasSuffix("\" with administrator privileges"))
+        XCTAssertTrue(script.hasSuffix("\" with administrator privileges without altering line endings"))
         XCTAssertTrue(script.contains("\\n"))
         XCTAssertFalse(script.contains("\n"))
     }
@@ -157,15 +157,44 @@ final class LimpiaMacNeoTests: XCTestCase {
         XCTAssertTrue(plan.blocked.allSatisfy { !$0.permissionDenied })
     }
 
-    func testAdminShellScriptMovesToUserTrashAndUnloadsDaemon() {
+    func testAdminShellScriptStagesOutsideTrashAndUnloadsDaemon() {
         let src = URL(fileURLWithPath: "/Library/LaunchDaemons/com.macpaw.CleanMyMac5.Agent.plist")
-        let trash = URL(fileURLWithPath: "/Users/angel/.Trash")
-        let dst = trash.appendingPathComponent("com.macpaw.CleanMyMac5.Agent.plist")
-        let script = TrashService.adminShellScript(sources: [src], destinations: [dst], trashDirectory: trash, uid: 501, gid: 20)
+        let stage = URL(fileURLWithPath: "/tmp/LimpiaMacNeo-TrashStage-test")
+        let dst = stage.appendingPathComponent("com.macpaw.CleanMyMac5.Agent.plist")
+        let script = TrashService.adminShellScript(sources: [src], destinations: [dst], stageDirectory: stage, uid: 501, gid: 20)
         XCTAssertTrue(script.contains("/bin/launchctl bootout system '/Library/LaunchDaemons/com.macpaw.CleanMyMac5.Agent.plist'"))
-        XCTAssertTrue(script.contains("/bin/mv '/Library/LaunchDaemons/com.macpaw.CleanMyMac5.Agent.plist' '/Users/angel/.Trash/com.macpaw.CleanMyMac5.Agent.plist'"))
-        XCTAssertTrue(script.contains("chown -R -h 501:20 '/Users/angel/.Trash/com.macpaw.CleanMyMac5.Agent.plist'"))
+        XCTAssertTrue(script.contains("/bin/mv '/Library/LaunchDaemons/com.macpaw.CleanMyMac5.Agent.plist' '/tmp/LimpiaMacNeo-TrashStage-test/com.macpaw.CleanMyMac5.Agent.plist'"))
+        XCTAssertTrue(script.contains("chown -R -h 501:20 '/tmp/LimpiaMacNeo-TrashStage-test/com.macpaw.CleanMyMac5.Agent.plist'"))
+        XCTAssertTrue(script.contains("chflags -R nouchg"))
+        XCTAssertFalse(script.contains(".Trash"))
         XCTAssertFalse(script.contains("$HOME"))
+        XCTAssertFalse(script.contains("set -e"))
+    }
+
+    func testParseAdminOutputWithCarriageReturns() {
+        // "do shell script" convierte los saltos de línea en retornos de carro.
+        let cr = "OK\t0\t\rFAIL\t1\tmv: rename failed\rMISSING\t2\t\r"
+        let parsedCR = TrashService.parseAdminOutput(cr)
+        XCTAssertEqual(parsedCR.count, 3)
+        XCTAssertEqual(parsedCR[0]?.status, "OK")
+        XCTAssertEqual(parsedCR[1]?.status, "FAIL")
+        XCTAssertEqual(parsedCR[1]?.detail, "mv: rename failed")
+        XCTAssertEqual(parsedCR[2]?.status, "MISSING")
+
+        let lf = "OK\t0\t\nFAIL\t1\tOperation not permitted\n"
+        let parsedLF = TrashService.parseAdminOutput(lf)
+        XCTAssertEqual(parsedLF[0]?.status, "OK")
+        XCTAssertEqual(parsedLF[1]?.detail, "Operation not permitted")
+
+        let crlf = "EXISTS\t0\t\r\nOK\t1\t\r\n"
+        let parsedCRLF = TrashService.parseAdminOutput(crlf)
+        XCTAssertEqual(parsedCRLF[0]?.status, "EXISTS")
+        XCTAssertEqual(parsedCRLF[1]?.status, "OK")
+
+        let old = "OK 0\rFAIL 1\r"
+        let parsedOld = TrashService.parseAdminOutput(old)
+        XCTAssertEqual(parsedOld[0]?.status, "OK")
+        XCTAssertEqual(parsedOld[1]?.status, "FAIL")
     }
 
     func testUniqueTrashDestinationAddsSuffix() throws {
