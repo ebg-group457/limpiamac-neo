@@ -132,6 +132,7 @@ struct TrashPreviewSheet: View {
         }
     }
 
+    @ViewBuilder
     private func resultView(_ report: TrashReport) -> some View {
         let pending = report.permissionFailures
         VStack(alignment: .leading, spacing: 14) {
