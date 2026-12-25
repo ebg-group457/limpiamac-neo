@@ -1,0 +1,70 @@
+name: Publicar release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión a publicar, por ejemplo 1.2.0 o v1.2.0. Si se deja vacía, se usa el tag o 1.1.0."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Determinar versión y tag
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          RAW="$INPUT_VERSION"
+          if [ -z "$RAW" ] && [ "$REF_TYPE" = "tag" ]; then
+            RAW="$REF_NAME"
+          fi
+          if [ -z "$RAW" ]; then
+            RAW="1.1.0"
+          fi
+          VERSION="${RAW#v}"
+          VERSION="${VERSION#V}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
+            echo "Versión no válida: $RAW"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Versión: $VERSION · Tag: $TAG"
+
+      - name: Mostrar versión de Swift
+        run: swift --version
+
+      - name: Pruebas
+        run: swift test
+
+      - name: Empaquetar
+        run: |
+          chmod +x ./scripts/package_release.sh
+          ./scripts/package_release.sh "${{ steps.version.outputs.VERSION }}"
+
+      - name: Publicar o actualizar el release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.TAG }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" LimpiaMacNeo-arm64.zip --clobber
+          else
+            gh release create "$TAG" LimpiaMacNeo-arm64.zip --title "LimpiaMac Neo $TAG" --generate-notes
+          fi
